@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Location Tracker</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+            padding: 40px;
+            max-width: 600px;
+            width: 100%;
+            text-align: center;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 30px;
+            font-size: 2.5em;
+        }
+
+        .status {
+            padding: 15px;
+            border-radius: 10px;
+            margin: 20px 0;
+            font-weight: bold;
+            font-size: 1.1em;
+        }
+
+        .status.granted { background: #d4edda; color: #155724; }
+        .status.denied { background: #f8d7da; color: #721c24; }
+        .status.error { background: #fff3cd; color: #856404; }
+
+        .coords {
+            background: #f8f9fa;
+            border-radius: 10px;
+            padding: 20px;
+            margin: 20px 0;
+            text-align: left;
+        }
+
+        .coord-item {
+            display: flex;
+            justify-content: space-between;
+            margin: 10px 0;
+            padding: 10px;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+        }
+
+        .btn {
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            border-radius: 50px;
+            font-size: 1.1em;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            margin: 10px;
+        }
+
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+        }
+
+        .btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        #map {
+            height: 300px;
+            width: 100%;
+            border-radius: 15px;
+            margin: 20px 0;
+            background: #e9ecef;
+        }
+
+        .history {
+            max-height: 200px;
+            overflow-y: auto;
+            margin-top: 20px;
+        }
+
+        .history-item {
+            background: #f8f9fa;
+            margin: 5px 0;
+            padding: 10px;
+            border-radius: 8px;
+            font-size: 0.9em;
+            display: flex;
+            justify-content: space-between;
+        }
+
+        .accuracy {
+            color: #666;
+            font-size: 0.8em;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📍 Location Tracker</h1>
+        
+        <div id="status" class="status">Click "Get Location" to start tracking</div>
+        
+        <div id="coords" class="coords" style="display: none;">
+            <div class="coord-item">
+                <span>Latitude:</span>
+                <span id="lat">-</span>
+            </div>
+            <div class="coord-item">
+                <span>Longitude:</span>
+                <span id="lon">-</span>
+            </div>
+            <div class="coord-item">
+                <span>Altitude:</span>
+                <span id="alt">-</span>
+            </div>
+            <div class="coord-item">
+                <span>Accuracy:</span>
+                <span id="accuracy">-</span>
+            </div>
+            <div class="coord-item">
+                <span>Speed:</span>
+                <span id="speed">-</span>
+            </div>
+            <div class="coord-item">
+                <span>Last Updated:</span>
+                <span id="timestamp">-</span>
+            </div>
+        </div>
+
+        <div>
+            <button id="getLocation" class="btn">Get Current Location</button>
+            <button id="watchLocation" class="btn">Start Tracking</button>
+            <button id="stopTracking" class="btn" disabled>Stop Tracking</button>
+        </div>
+
+        <div id="map"></div>
+
+        <div class="history">
+            <h3 style="margin-bottom: 15px; color: #333;">📋 Location History</h3>
+            <div id="historyList"></div>
+        </div>
+    </div>
+
+    <script>
+        let watchId = null;
+        let locationHistory = [];
+        const historyLimit = 50;
+
+        const statusEl = document.getElementById('status');
+        const coordsEl = document.getElementById('coords');
+        const mapEl = document.getElementById('map');
+        const historyListEl = document.getElementById('historyList');
+
+        // Geolocation options for high accuracy
+        const geoOptions = {
+            enableHighAccuracy: true,
+            timeout: 10000,
+            maximumAge: 30000
+        };
+
+        function updateDisplay(position) {
+            document.getElementById('lat').textContent = position.coords.latitude.toFixed(6);
+            document.getElementById('lon').textContent = position.coords.longitude.toFixed(6);
+            document.getElementById('alt').textContent = position.coords.altitude ? 
+                position.coords.altitude.toFixed(2) + ' m' : 'N/A';
+            document.getElementById('accuracy').textContent = position.coords.accuracy.toFixed(0) + ' m';
+            document.getElementById('speed').textContent = position.coords.speed ? 
+                (position.coords.speed * 3.6).toFixed(1) + ' km/h' : 'N/A';
+            document.getElementById('timestamp').textContent = new Date(position.timestamp).toLocaleString();
+
+            coordsEl.style.display = 'block';
+            statusEl.textContent = '✅ Location acquired!';
+            statusEl.className = 'status granted';
+
+            // Add to history
+            addToHistory(position);
+
+            // Update map (simple static map from OpenStreetMap)
+            updateMap(position.coords.latitude, position.coords.longitude);
+        }
+
+        function addToHistory(position) {
+            const location = {
+                lat: position.coords.latitude,
+                lon: position.coords.longitude,
+                accuracy: position.coords.accuracy,
+                timestamp: new Date(position.timestamp).toLocaleTimeString()
+            };
+
+            locationHistory.unshift(location);
+            if (locationHistory.length > historyLimit) {
+                locationHistory.pop();
+            }
+
+            renderHistory();
+        }
+
+        function renderHistory() {
+            historyListEl.innerHTML = locationHistory.map(loc => `
+                <div class="history-item">
+                    <span>${loc.lat.toFixed(4)}, ${loc.lon.toFixed(4)}</span>
+                    <div>
+                        <span>${loc.accuracy.toFixed(0)}m</span>
+                        <div class="accuracy">${loc.timestamp}</div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function updateMap(lat, lon) {
+            const zoom = 15;
+            mapEl.innerHTML = `<img src="https://www.openstreetmap.org/export/embed.html?bbox=${(lon-0.01).toFixed(6)},${(lat-0.01).toFixed(6)},${(lon+0.01).toFixed(6)},${(lat+0.01).toFixed(6)}&layer=mapnik&marker=${lat},${lon}" 
+                               style="width:100%; height:100%; border-radius:15px;" alt="Location Map">`;
+        }
+
+        function handleError(error) {
+            let message;
+            switch(error.code) {
+                case error.PERMISSION_DENIED:
+                    message = "❌ Location access denied by user";
+                    break;
+                case error.POSITION_UNAVAILABLE:
+                    message = "❌ Location information unavailable";
+                    break;
+                case error.TIMEOUT:
+                    message = "❌ Location request timed out";
+                    break;
+                default:
+                    message = "❌ Unknown location error";
+            }
+            statusEl.textContent = message;
+            statusEl.className = 'status denied';
+            console.error('Geolocation error:', error);
+        }
+
+        document.getElementById('getLocation').addEventListener('click', () => {
+            statusEl.textContent = '🔄 Requesting location...';
+            statusEl.className = 'status';
+            
+            navigator.geolocation.getCurrentPosition(updateDisplay, handleError, geoOptions);
+        });
+
+        document.getElementById('watchLocation').addEventListener('click', () => {
+            statusEl.textContent = '🔄 Starting location tracking...';
+            document.getElementById('watchLocation').disabled = true;
+            document.getElementById('stopTracking').disabled = false;
+
+            watchId = navigator.geolocation.watchPosition(
+                updateDisplay,
+                handleError,
+                geoOptions
+            );
+        });
+
+        document.getElementById('stopTracking').addEventListener('click', () => {
+            if (watchId !== null) {
+                navigator.geolocation.clearWatch(watchId);
+                watchId = null;
+            }
+            document.getElementById('watchLocation').disabled = false;
+            document.getElementById('stopTracking').disabled = true;
+            statusEl.textContent = '⏹️ Tracking stopped';
+            statusEl.className = 'status';
+        });
+
+        // Check if geolocation is supported
+        if (!navigator.geolocation) {
+            statusEl.textContent = '❌ Geolocation not supported by this browser';
+            statusEl.className = 'status error';
+        }
+    </script>
+</body>
+</html>
